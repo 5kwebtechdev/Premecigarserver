@@ -215,3 +215,37 @@ export async function getMetrics() {
     lowStockCount,
   };
 }
+
+const GROWTH_RANGE_MONTHS = { '3m': 3, '6m': 6, '1y': 12 };
+
+/** Cumulative subscriber count at the end of each month for the last N months (zero-filled). */
+export async function getSubscriberGrowth(range = '6m') {
+  const months = GROWTH_RANGE_MONTHS[range] ?? 6;
+  const firstMonth = new Date();
+  firstMonth.setDate(1);
+  firstMonth.setHours(0, 0, 0, 0);
+  firstMonth.setMonth(firstMonth.getMonth() - (months - 1));
+
+  const [before, rows] = await Promise.all([
+    prisma.subscription.count({ where: { createdAt: { lt: firstMonth } } }),
+    prisma.subscription.findMany({ where: { createdAt: { gte: firstMonth } }, select: { createdAt: true } }),
+  ]);
+
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const points = [];
+  for (let i = 0; i < months; i++) {
+    const d = new Date(firstMonth);
+    d.setMonth(d.getMonth() + i);
+    points.push({ month: key(d), added: 0, total: 0 });
+  }
+  for (const r of rows) {
+    const p = points.find((x) => x.month === key(new Date(r.createdAt)));
+    if (p) p.added += 1;
+  }
+  let running = before;
+  for (const p of points) {
+    running += p.added;
+    p.total = running;
+  }
+  return { range: GROWTH_RANGE_MONTHS[range] ? range : '6m', points };
+}
